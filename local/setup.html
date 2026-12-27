@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up | Mangwa Do</title><link rel="stylesheet" href="/style.css"></head>
+<body><main>
+<h1>Mangwa Do</h1><p class="soft">Set this up once. After that, Mummy only has to call.</p>
+<div id="msg" class="note bad" role="alert" hidden></div>
+<section class="card"><h2>1. Your Zepto</h2><div id="z1"></div></section>
+<section class="card"><h2>2. Mummy's address</h2><div id="s2" class="soft">Log in to Zepto first.</div></section>
+<section class="card"><h2>3. Your Telegram</h2><div id="s3"></div></section>
+<section class="card"><h2>4. Call Mummy</h2><p class="soft">Her phone rings now. Make sure she is ready. The number is remembered only in this browser.</p>
+<input id="phone" type="tel" inputmode="numeric" autocomplete="off" aria-label="Mummy's mobile number" placeholder="10-digit mobile number"><button id="ring">Call Mummy</button><p id="step" role="status"></p></section>
+<section class="card"><h2>Try a real list</h2><p class="soft">One item per line: name, size, quantity. This fills your real Zepto cart and replaces what is in it now. It does not place an order.</p>
+<textarea id="list" aria-label="Shopping list">Aashirvaad atta, 5 kg, 1
+Toned milk, 500 ml, 2</textarea><button id="shop">Fill the cart</button><div id="out"></div></section>
+</main><script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+async function api(url, body) {
+  const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error); return j;
+}
+const run = (fn) => async (...a) => { $('msg').hidden = true; try { await fn(...a); } catch (e) { $('msg').textContent = e.message; $('msg').hidden = false; $('msg').scrollIntoView({ block: 'center' }); } };
+const load = run(async () => {
+  const s = await api('/api/setup');
+  $('z1').replaceChildren(s.zepto ? el('p', 'done', s.zeptoTools ? 'Connected' : 'Logged in, but Zepto has not answered yet') : el('p', 'soft', 'You type your number and OTP on Zepto\'s own page.'), Object.assign(el('a', s.zepto ? 'btn plain' : 'btn', s.zepto ? 'Log in again' : 'Log in to Zepto'), { href: '/login/zepto' }));
+  $('s3').replaceChildren();
+  if (!s.bot) $('s3').append(el('p', 'soft', 'Add TELEGRAM_BOT_TOKEN to .env.local, then restart.'));
+  else {
+    if (s.child) $('s3').append(el('p', 'done', 'Connected'));
+    const b = el('button', s.child ? 'plain' : '', s.child ? 'Connect another phone' : 'Connect Telegram');
+    b.onclick = run(async () => {
+      const { url } = await api('/api/child/link', {});
+      const a = Object.assign(el('a', '', url), { href: url, target: '_blank', rel: 'noopener' }); a.style.overflowWrap = 'anywhere';
+      const c = el('button', '', 'I tapped Start'); c.onclick = run(async () => { const r = await api('/api/child/check', {}); if (!r.linked) throw new Error('No message from you yet. Open the link, tap Start, then try again.'); load(); });
+      const p = el('p', '', 'Open this link on your phone and tap Start: '); p.append(a); $('s3').replaceChildren(p, c);
+    });
+    $('s3').append(b);
+  }
+  if (s.zepto) {
+    $('s2').textContent = 'Getting your saved addresses…';
+    let list;
+    try { list = await api('/api/addresses'); }
+    catch (e) { $('s2').replaceChildren(el('p', 'note bad', e.message)); return; }
+    $('s2').className = '';
+    $('s2').replaceChildren(...(list.length ? list.map((a) => {
+      const l = el('label', 'addr'); const i = Object.assign(el('input'), { type: 'radio', name: 'a', checked: a.id === s.addressId });
+      i.onchange = run(() => api('/api/address', { id: a.id })); const t = el('span'); t.append(el('b', '', a.tag), el('br'), a.line); l.append(i, t); return l;
+    }) : [el('p', '', 'No saved address. Add one in the Zepto app, then refresh this page.')]));
+  }
+});
+$('shop').onclick = run(async () => {
+  const items = $('list').value.split('\n').filter((l) => l.trim()).map((l) => { const [name, size, quantity] = l.split(',').map((x) => x?.trim()); return { name, size, quantity: Number(quantity || 1) }; });
+  $('shop').disabled = true; $('shop').textContent = 'Shopping on Zepto…';
+  try {
+    const r = await api('/api/shop', { items });
+    const out = $('out'); out.replaceChildren(el('div', 'note', r.say), el('p', 'soft', `Took ${(r.ms / 1000).toFixed(1)} seconds`));
+    if (r.id) { const b = el('button', '', 'Say yes and send'); b.onclick = run(async () => { const c = await api('/api/confirm', { id: r.id }); const a = Object.assign(el('a', 'btn plain', 'Open the payment page'), { href: '/b/' + r.id }); out.append(el('p', c.sent ? 'done' : 'soft', c.sent ? 'Sent on Telegram' : 'Telegram is not connected yet, so open it here.'), a); b.remove(); }); out.append(b); }
+  } finally { $('shop').disabled = false; $('shop').textContent = 'Fill the cart'; }
+});
+const STEPS = { ringing: 'Calling…', talking: 'Mummy is on the call', shopping: 'Filling the cart…', checking: 'Mummy is checking the list', ready: 'Mummy said yes.' };
+$('phone').value = localStorage.getItem('phone') ?? '';
+let timer;
+async function follow() {
+  const c = await api('/api/call'); if (!c.step) return;
+  $('step').textContent = STEPS[c.step] + (c.step === 'ready' && c.sent ? ' Sent on Telegram.' : '');
+  if (c.link) { clearInterval(timer); $('step').append(Object.assign(el('a', 'btn', 'Open the payment page'), { href: c.link })); }
+}
+$('ring').onclick = run(async () => {
+  $('ring').disabled = true;
+  try { await api('/api/call', { phone: $('phone').value }); localStorage.setItem('phone', $('phone').value); clearInterval(timer); await follow(); timer = setInterval(() => follow().catch(() => {}), 2000); }
+  finally { $('ring').disabled = false; }
+});
+load();
+</script></body></html>

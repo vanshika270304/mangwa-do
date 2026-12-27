@@ -1,0 +1,17 @@
+{
+  "name": "mangwa-do",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "@vercel/blob": "^3.0.1",
+    "qrcode": "^1.5.4"
+  }
+}

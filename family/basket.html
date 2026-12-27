@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#ffffff"><title>Mummy's list | Mangwa Do</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/look.css"></head>
+<body><header class="bar"><i></i>Mangwa Do</header>
+<main class="stage sheet"><div><h1 id="title">Opening Mummy's list…</h1><p class="lead" id="sub"></p></div><p id="msg" class="note" role="status" hidden></p><section id="parchi" hidden></section>
+<section id="to" hidden><h2>Delivering to</h2><p class="fine" id="where"></p></section></main><div class="pay" id="bar" hidden><button class="btn" id="pay"></button></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const id = location.pathname.split('/')[2];
+const inr = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let list, busy = false;
+function say(text, kind = '') { $('msg').textContent = text; $('msg').hidden = !text; }
+const TEXT = {
+  draft: ['Mummy is still on the call', 'This list will be ready once she says yes.'],
+  ready: ["Mummy's list is ready", 'She has checked it and said yes. Look it over, then pay.'],
+  paying: ['Waiting for your payment', 'Finish paying in your UPI app. This page updates by itself.'],
+  paid: ['Done! It is on the way', 'Zepto has the order. Track it in the Zepto app.'],
+  replaced: ['There is a newer list', 'Mummy called again. Open the latest message to see it.'],
+  unknown: ['Please check the Zepto app', 'We could not confirm what happened to this payment. Look at your Zepto orders before you pay again.'],
+};
+function draw() {
+  const [title, sub] = TEXT[list.status];
+  $('title').textContent = title; $('sub').textContent = sub;
+  // What Mummy said, in her words, above what the agent picked for it.
+  const lines = list.items.map((i) => {
+    const why = list.why.find((w) => w.spinId === i.spinId);
+    const line = el('li'), mid = el('div');
+    if (why) line.append(el('span', 'her', why.asked[0].toUpperCase() + why.asked.slice(1)));
+    line.append(i.image?.startsWith('https://') ? Object.assign(el('img'), { src: i.image, alt: '' }) : el('span', 'no'));
+    mid.append(el('b', '', i.name.split('|')[0].trim()), el('small', '', [i.pack, i.quantity > 1 && 'x ' + i.quantity, why?.rating && '★ ' + why.rating].filter(Boolean).join('  ·  ')));
+    line.append(mid, el('span', 'cost', inr(i.price))); return line;
+  });
+  const bill = el('div', 'bill'), sum = el('div', 'sum');
+  for (const l of list.bill) { const r = el('div'); r.append(el('span', '', l.label), el('span', '', l.value)); bill.append(r); }
+  sum.append(el('span', '', 'Total'), el('span', '', inr(list.total))); bill.append(sum);
+  const ul = el('ul', 'items'); ul.append(...lines); $('parchi').replaceChildren(ul, bill);
+  $('where').textContent = list.address || 'The address saved in Zepto';
+  $('parchi').hidden = $('to').hidden = false;
+  if (list.missing.length && !busy && $('msg').hidden) say('Not available right now: ' + list.missing.join(', '));
+  $('bar').hidden = !['ready', 'paying'].includes(list.status);
+  if (!busy) $('pay').textContent = list.status === 'paying' ? 'Open payment again' : 'Pay ' + inr(list.total);
+}
+async function get(url, opt) { const r = await fetch(url, opt); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; }
+async function refresh() {
+  try { list = await get('/api/b/' + id); draw(); }
+  catch (e) { if (!list) { $('title').textContent = 'We could not open this list'; $('sub').textContent = e instanceof TypeError ? 'Check your internet and try again.' : e.message; } }
+}
+$('pay').onclick = async () => {
+  busy = true; $('pay').disabled = true; $('pay').textContent = 'Opening payment…'; say('');
+  try {
+    const r = await get('/api/b/' + id + '/pay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ total: list.total }) });
+    if (r.url) { location.href = r.url; return; }
+    say('The price changed just now. Please check the new total.', '');
+  } catch (e) { say(e instanceof TypeError ? 'No internet. Please try again.' : e.message, 'bad'); }
+  finally { busy = false; $('pay').disabled = false; refresh(); }
+};
+refresh(); setInterval(() => { if (!busy && !document.hidden && list?.status !== 'paid') refresh(); }, 4000);
+addEventListener('pageshow', refresh);
+</script></body></html>
